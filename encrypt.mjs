@@ -79,7 +79,7 @@ function extractDocumentParts(html) {
   const bodyHtml = (innerBody.slice(0, scriptStart) + innerBody.slice(scriptEnd + scriptClose.length)).trim();
   const scriptCode = innerBody.slice(scriptStart + scriptTag.length, scriptEnd);
 
-  if (bodyHtml.includes("<script")) {
+  if (/<script[\s>]/i.test(bodyHtml)) {
     throw new Error("Unexpected additional <script> tag inside bodyHtml");
   }
 
@@ -211,11 +211,12 @@ function buildOuterShellHtml(encryptedEnvelope) {
       --g-subtle: #f2f1ec;
       --g-border: rgba(15, 23, 42, 0.12);
       --g-text: #111827;
-      --g-muted: #64748b;
+      --g-muted: #526071;
       --g-accent: #2563eb;
-      --g-accent-hover: #1d4ed8;
-      --g-rose: #dc2626;
-      --g-rose-soft: rgba(220, 38, 38, 0.08);
+      --g-btn-bg: #2563eb;
+      --g-btn-hover: #1d4ed8;
+      --g-rose: #b91c1c;
+      --g-rose-soft: rgba(185, 28, 28, 0.08);
       --g-shadow: 0 18px 46px rgba(15, 23, 42, 0.08);
     }
     html[data-theme="dark"] {
@@ -226,12 +227,20 @@ function buildOuterShellHtml(encryptedEnvelope) {
       --g-text: #f1f5f9;
       --g-muted: #94a3b8;
       --g-accent: #60a5fa;
-      --g-accent-hover: #3b82f6;
+      --g-btn-bg: #2563eb;
+      --g-btn-hover: #1d4ed8;
       --g-rose: #f87171;
       --g-rose-soft: rgba(248, 113, 113, 0.12);
       --g-shadow: 0 22px 54px rgba(0, 0, 0, 0.45);
     }
     * { box-sizing: border-box; }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { transition: none !important; animation: none !important; }
+    }
+    :is(button, input):focus-visible {
+      outline: 2.5px solid var(--g-accent);
+      outline-offset: 2px;
+    }
     body {
       margin: 0;
       min-height: 100dvh;
@@ -240,7 +249,7 @@ function buildOuterShellHtml(encryptedEnvelope) {
       color: var(--g-text);
       display: grid;
       place-items: center;
-      padding: 20px;
+      padding: max(16px, env(safe-area-inset-top, 0px)) 16px max(16px, env(safe-area-inset-bottom, 0px));
       -webkit-font-smoothing: antialiased;
     }
     .gate-card {
@@ -304,6 +313,7 @@ function buildOuterShellHtml(encryptedEnvelope) {
       border-color: var(--g-accent);
       box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.15);
     }
+    .gate-card { transition: box-shadow 0.2s ease, border-color 0.2s ease; }
     .toggle-btn {
       appearance: none;
       border: 1px solid var(--g-border);
@@ -313,6 +323,7 @@ function buildOuterShellHtml(encryptedEnvelope) {
       font-size: 0.84rem;
       font-weight: 600;
       padding: 0 13px;
+      min-height: 44px;
       border-radius: 10px;
       cursor: pointer;
       white-space: nowrap;
@@ -320,9 +331,10 @@ function buildOuterShellHtml(encryptedEnvelope) {
     .unlock-btn {
       margin-top: 14px;
       width: 100%;
+      min-height: 44px;
       appearance: none;
       border: none;
-      background: var(--g-accent);
+      background: var(--g-btn-bg);
       color: #ffffff;
       font-family: inherit;
       font-size: 0.94rem;
@@ -332,7 +344,10 @@ function buildOuterShellHtml(encryptedEnvelope) {
       cursor: pointer;
       transition: background 0.15s ease, opacity 0.15s ease;
     }
-    .unlock-btn:hover { background: var(--g-accent-hover); }
+    @media (max-width: 400px) {
+      .gate-card { padding: 22px 16px 18px; border-radius: 14px; }
+    }
+    .unlock-btn:hover { background: var(--g-btn-hover); }
     .unlock-btn:disabled { opacity: 0.65; cursor: wait; }
     .gate-status {
       margin-top: 12px;
@@ -375,6 +390,7 @@ function buildOuterShellHtml(encryptedEnvelope) {
           autocorrect="off"
           spellcheck="false"
           placeholder="Enter passphrase..."
+          aria-describedby="gateStatus"
           required
           autofocus
         >
@@ -418,15 +434,17 @@ function buildOuterShellHtml(encryptedEnvelope) {
 
       function attachLockControl(containerSelector, extraClass) {
         const target = document.querySelector(containerSelector);
-        if (!target) return;
+        if (!target || target.querySelector(".lock-btn")) return;
         const lockBtn = document.createElement("button");
         lockBtn.type = "button";
-        lockBtn.className = extraClass ? "btn " + extraClass : "btn";
+        lockBtn.className = extraClass ? "btn lock-btn " + extraClass : "btn lock-btn";
         lockBtn.textContent = "Lock";
         lockBtn.setAttribute("aria-label", "Lock and clear decrypted document");
         lockBtn.addEventListener("click", () => window.location.reload());
         target.appendChild(lockBtn);
       }
+
+      let isUnlocking = false;
 
       toggleMaskBtn.addEventListener("click", () => {
         const currentlyMasked = phraseInput.classList.toggle("is-masked");
@@ -436,6 +454,7 @@ function buildOuterShellHtml(encryptedEnvelope) {
 
       form.addEventListener("submit", async (e) => {
         e.preventDefault();
+        if (isUnlocking) return;
         if (!window.crypto || !window.crypto.subtle) {
           setStatus("Web Crypto API is unavailable here. Open over HTTPS or localhost.", true);
           return;
@@ -448,8 +467,9 @@ function buildOuterShellHtml(encryptedEnvelope) {
           return;
         }
 
+        isUnlocking = true;
         unlockBtn.disabled = true;
-        setStatus("Decrypting locally...", false);
+        setStatus("Decrypting locally — verifying passphrase...", false);
 
         try {
           const envelope = JSON.parse(document.getElementById("encPayload").textContent);
@@ -504,6 +524,7 @@ function buildOuterShellHtml(encryptedEnvelope) {
 
           window.scrollTo(0, 0);
         } catch (_) {
+          isUnlocking = false;
           unlockBtn.disabled = false;
           setStatus("Incorrect passphrase or unable to decrypt document.", true);
           phraseInput.focus();
